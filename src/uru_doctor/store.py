@@ -436,7 +436,8 @@ class TriageRow:
 
     @property
     def candidate_invalid(self) -> bool:
-        """Whether the *primary* cause is a package Ubuntu does not ship.
+        """Whether the *primary* cause is a package Ubuntu does not ship
+        or a user configuration that mimics an archive fault.
 
         Mirrors
         :attr:`~uru_doctor.diagnose.DiagnosisResult.is_candidate_invalid`, and
@@ -453,8 +454,16 @@ class TriageRow:
         ``post_install_script_error`` -- all genuine Ubuntu archive faults that
         proposing as Invalid would be precisely the inversion this tool exists
         to correct.
+
+        A missing desktop metapackage is likewise user configuration: removing
+        ``kubuntu-desktop`` from a Kubuntu system is the user's action, and the
+        upgrader failing to install a metapackage the user removed is not an
+        archive bug.
         """
-        return self.cause is Cause.THIRD_PARTY_PIN
+        return (
+            self.cause is Cause.THIRD_PARTY_PIN
+            or self.cause is Cause.META_PACKAGE_UNINSTALLABLE
+        )
 
     @property
     def confident(self) -> bool:

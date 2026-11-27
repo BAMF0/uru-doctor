@@ -742,19 +742,18 @@ class TestMissingMetapackage:
         assert "upgrader.metapkg-install-failed" in result.skipped_incomplete
         assert not propose_title(run, result, interner).confident
 
-    def test_it_is_not_mistaken_for_a_third_party_fault(self, interner: Interner) -> None:
-        """LP#2169214 is the expensive version of this mistake.
+    def test_missing_metapackage_is_candidate_invalid(self, interner: Interner) -> None:
+        """LP#2169214: a missing desktop metapackage is user configuration.
 
-        Diagnosed ``third_party_pin`` with ``candidate_invalid`` set, on a
-        machine with 139 foreign packages, none of which is a root. The tool
-        was pointing a triager at closing a legitimate bug Invalid -- and the
-        upgrader *guessing* a metapackage that cannot then be installed is
-        arguably its own bug, not the reporter's PPAs.
+        The system is Kubuntu but ``kubuntu-desktop`` has been removed. The
+        upgrader cannot install it, and the fix is to reinstall it before
+        upgrading -- user action, not an archive bug. Five of five
+        ``meta_package_uninstallable`` bugs in the corpus are ``Won't Fix``.
 
-        The same inversion as LP#2155743, reached from a different direction:
-        having third-party packages installed is not evidence of being the
-        cause. Refusing to name a cause is cheap; naming the wrong one on the
-        Invalid path is not.
+        That the machine has 139 foreign packages is irrelevant; the metapackage
+        is missing because the user removed it, and testing every finding would
+        still give the right answer. The primary cause is candidate-invalid for
+        the correct reason: missing metapackage, not third-party PPAs.
         """
         run = ingest_one(
             {
@@ -768,7 +767,7 @@ class TestMissingMetapackage:
         assert len(run.third_party) >= 100
         assert result.primary.cause is Cause.META_PACKAGE_UNINSTALLABLE
         assert result.primary.detail["package"] == "kubuntu-desktop"
-        assert not result.is_candidate_invalid
+        assert result.is_candidate_invalid
 
     def test_a_livelock_still_wins_on_a_real_log(self, interner: Interner) -> None:
         """LP#2169286 has both signals, and the ordering decides correctly.

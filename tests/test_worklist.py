@@ -226,6 +226,16 @@ class TestBuckets:
         assert bucket_of([third_party], 1) == Bucket.CANDIDATE_INVALID
         assert bucket_of([ubuntu_fault], 2) != Bucket.CANDIDATE_INVALID
 
+    def test_missing_metapackage_is_candidate_invalid(self) -> None:
+        """Five of five ``meta_package_uninstallable`` runs are ``Won't Fix``.
+
+        A missing desktop metapackage is always a user configuration issue:
+        the user removed the metapackage, and the upgrader cannot install
+        it -- so the fix is user action, not an archive change.
+        """
+        metapkg = row(1, cause=Cause.META_PACKAGE_UNINSTALLABLE)
+        assert bucket_of([metapkg], 1) == Bucket.CANDIDATE_INVALID
+
     def test_confident_diagnosis_on_a_new_bug_wants_a_status(self) -> None:
         assert bucket_of([row(1)], 1) == Bucket.DIAGNOSED_UNRECORDED
 

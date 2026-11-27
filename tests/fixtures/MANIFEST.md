@@ -146,7 +146,7 @@ LP#2168863 main.log, truncated mid-run: it records "guessing 'kubuntu-desktop' a
 
 ## `apt/lp2169214-apt.log`
 
-LP#2169214; locale de_DE, apt 2.8.3, noble->resolute. The same kubuntu-desktop fault, kept because of what it was diagnosed as instead: third_party_pin, with candidate_invalid TRUE. 139 foreign packages are installed and not one of them is the cause, so the tool was steering a triager toward closing a legitimate bug Invalid -- the LP#2155743 trap arriving from a new direction, and the most expensive mistake this tool can make.
+LP#2169214; locale de_DE, apt 2.8.3, noble->resolute. Diagnosed meta_package_uninstallable. Kept as a candidate-invalid gate: the missing kubuntu-desktop metapackage is user configuration (five of five Won't Fix in the corpus), so the primary cause is candidate-invalid for the right reason — not because of the 139 foreign packages, which are incidental.
 
 ## `logs/lp2169214-main.log`
 

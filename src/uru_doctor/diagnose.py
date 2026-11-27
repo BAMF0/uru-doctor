@@ -388,7 +388,8 @@ class DiagnosisResult:
 
     @property
     def is_candidate_invalid(self) -> bool:
-        """Whether the *primary* cause is a third-party package.
+        """Whether the *primary* cause is a package Ubuntu does not ship
+        or a user configuration that mimics an archive fault.
 
         Reported as a candidate, never acted on. The judgement that a bug is
         Invalid belongs to a human; this tool's job is to group the evidence so
@@ -401,6 +402,11 @@ class DiagnosisResult:
         PPA with four victims. That bug was not invalid; upstream fixed it with
         an SRU. A bug is a candidate only when the third-party package is what
         actually stopped the upgrade.
+
+        A missing desktop metapackage is likewise user configuration: removing
+        ``kubuntu-desktop`` from a Kubuntu system is the user's action, and the
+        upgrader failing to install a metapackage the user removed is not an
+        archive bug.
         """
         primary = self.primary
         if primary is None:
@@ -408,6 +414,7 @@ class DiagnosisResult:
         return (
             primary.detail.get("candidate_invalid") == "true"
             or primary.cause is Cause.THIRD_PARTY_PIN
+            or primary.cause is Cause.META_PACKAGE_UNINSTALLABLE
         )
 
     @property
@@ -421,7 +428,9 @@ class DiagnosisResult:
         return tuple(
             f
             for f in self.findings
-            if f.cause is Cause.THIRD_PARTY_PIN or f.detail.get("candidate_invalid") == "true"
+            if f.cause is Cause.THIRD_PARTY_PIN
+            or f.cause is Cause.META_PACKAGE_UNINSTALLABLE
+            or f.detail.get("candidate_invalid") == "true"
         )
 
 
