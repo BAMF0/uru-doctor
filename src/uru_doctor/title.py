@@ -285,7 +285,13 @@ def propose_title(
     primary = result.primary
 
     if primary is None:
-        detail = "no failure recorded in the attached logs"
+        # Not "no failure recorded": a failure may well be recorded -- a
+        # main.log that ends "Dist-upgrade failed: 'E:Error,
+        # pkgProblemResolver::Resolve ...'" records one -- but no rule could
+        # name a cause from what was attached. The claim this string makes is
+        # about the tool's ability, not about the log's content, and saying
+        # "no failure" here told LP#2170729's reporter a falsehood.
+        detail = "no cause could be named from the attached logs"
         title, truncated = _trim(f"{prefix}: {detail}", max_length)
         return ProposedTitle(
             title=title,

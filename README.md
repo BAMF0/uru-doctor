@@ -229,7 +229,10 @@ local "done" flag, deliberately: it would be a second opinion about a fact
 Launchpad already owns, and the two would diverge the first time anyone used
 the web UI. The cost of that choice is that the list is exactly as current as
 the last `refresh`, so it carries its own age and says when that age has
-stopped being good enough.
+stopped being good enough. That age is reported on both ends: the newest
+check, and the oldest check behind a row still waiting on a decision — a
+worklist is only as fresh as the oldest proposal it rests on, not as the
+newest read it happens to contain.
 
 `refresh` is built to be run without thinking about it. `searchTasks` returns
 each bug's status in the task entry, so one request covers fifty bugs, and

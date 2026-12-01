@@ -24,7 +24,7 @@ from tests.test_core import make_run
 from uru_doctor.config import Config
 from uru_doctor.dedup import Tier, cluster_runs, tier_index, tier_name
 from uru_doctor.intern import Interner
-from uru_doctor.models import Cause, Signature
+from uru_doctor.models import Cause, Finding, Signature
 from uru_doctor.store import CLOSED_STATUSES, BugState, Store, TriageRow
 from uru_doctor.worklist import Bucket, classify, importance_rank, todo
 
@@ -214,6 +214,71 @@ class TestBuckets:
         rows = [row(1, is_duplicate=True, duplicate_of=99)]
         assert bucket_of(rows, 1) == Bucket.DONE
 
+    def test_a_non_diagnosis_cluster_cannot_report_a_duplicate_conflict(self) -> None:
+        """LP#2170586: reports clustered on the *absence* of a finding.
+
+        Twenty-two stored ``no_failure_recorded`` runs were one another's
+        "duplicates" at the cause-tuple tier, and one of them -- with no logs
+        attached at all -- was reported as contradicting a duplicate link
+        Launchpad had already made. A cluster that names no fault cannot
+        disagree about which fault a bug belongs to.
+        """
+        rows = [
+            row(1, cause=Cause.NO_FAILURE_RECORDED),
+            row(2, cause=Cause.NO_FAILURE_RECORDED, is_duplicate=True, duplicate_of=99),
+        ]
+        worklist = classify(rows, one_cluster(1, 2, tier=Tier.CAUSE_TUPLE))  # type: ignore[arg-type]
+        assert worklist.counts[Bucket.DUPLICATE_CONFLICT] == 0
+        item = next(i for i in worklist.items if i.row.bug_id == 2)
+        assert item.bucket == Bucket.DONE
+
+    def test_launchpads_master_grouped_by_the_logs_is_not_a_conflict(self) -> None:
+        """LP#2173794's shape: Launchpad files the bug under LP#2173791,
+        whose own logs this tool files under the same cluster.
+
+        Both verdicts put the bug in one group; only the choice of
+        representative differs, and that is not a disagreement. The tool's
+        view of the group is carried by the member's own row instead.
+        """
+        rows = [
+            row(1),
+            row(94, is_duplicate=True, duplicate_of=91),
+            row(91, evidence_complete=False),
+        ]
+        worklist = classify(rows, one_cluster(1, 94, 91))  # type: ignore[arg-type]
+        marked = next(i for i in worklist.items if i.row.bug_id == 94)
+        assert marked.bucket == Bucket.DONE
+        assert worklist.counts[Bucket.DUPLICATE_CONFLICT] == 0
+        # The member whose logs stop mid-run is work, not a marking.
+        member = next(i for i in worklist.items if i.row.bug_id == 91)
+        assert member.bucket == Bucket.NEEDS_READ
+        assert "evidence incomplete" in member.action
+
+    def test_a_duplicate_on_incomplete_evidence_is_not_safe_to_act_on(self) -> None:
+        """A root-graph match can survive in logs that stop mid-run.
+
+        The marking must not: an identical blamed subgraph is a lead for
+        `uru-doctor related`, not an assertion the logs can back. Eleven rows
+        of the live corpus (LP#2174350 and kin) were proposed as mechanical
+        markings on truncated logs.
+        """
+        rows = [row(1), row(2, evidence_complete=False)]
+        worklist = classify(rows, one_cluster(1, 2))  # type: ignore[arg-type]
+        item = next(i for i in worklist.items if i.row.bug_id == 2)
+        assert item.bucket is not Bucket.MARK_DUPLICATE
+        assert item.bucket == Bucket.NEEDS_READ
+        assert "evidence incomplete" in item.action
+
+    def test_an_undiagnosed_master_is_not_proposed_as_a_duplicate_target(self) -> None:
+        """A proposal that names an undiagnosed master asks Launchpad to file
+        a bug under something nobody has read."""
+        rows = [row(1, cause=Cause.UNKNOWN), row(2)]
+        worklist = classify(rows, one_cluster(1, 2))  # type: ignore[arg-type]
+        item = next(i for i in worklist.items if i.row.bug_id == 2)
+        assert item.bucket is not Bucket.MARK_DUPLICATE
+        # The member itself is still confidently diagnosed and unrecorded.
+        assert item.bucket == Bucket.DIAGNOSED_UNRECORDED
+
     def test_candidate_invalid_follows_the_primary_cause_only(self) -> None:
         """Not "some finding mentioned a PPA".
 
@@ -235,6 +300,20 @@ class TestBuckets:
         """
         metapkg = row(1, cause=Cause.META_PACKAGE_UNINSTALLABLE)
         assert bucket_of([metapkg], 1) == Bucket.CANDIDATE_INVALID
+
+    def test_a_recorded_duplicate_link_counts_without_the_flag(self) -> None:
+        """The link is Launchpad's fact; the boolean is this tool's cache.
+
+        The passes that write ``bug_state`` in a live corpus do not maintain
+        the cache equally: LP#2173794 and LP#2172021 arrived with a master
+        link recorded and the tri-state flag never written. A bug Launchpad
+        already filed as a duplicate is done, whatever the cache says.
+        """
+        rows = [row(1), row(2, duplicate_of=1, is_duplicate=None)]
+        worklist = classify(rows, one_cluster(1, 2))  # type: ignore[arg-type]
+        item = next(i for i in worklist.items if i.row.bug_id == 2)
+        assert item.bucket == Bucket.DONE
+        assert worklist.done_by_status == {"already a duplicate": 1}
 
     def test_confident_diagnosis_on_a_new_bug_wants_a_status(self) -> None:
         assert bucket_of([row(1)], 1) == Bucket.DIAGNOSED_UNRECORDED
@@ -291,6 +370,25 @@ class TestBuckets:
         assert len(worklist.items) == len(rows)
         assert sum(worklist.counts.values()) == len(rows)
         assert {i.row.bug_id for i in worklist.items} == {1, 2, 3, 4, 5, 6}
+
+    def test_oldest_actionable_check_bounds_the_proposals_not_the_corpus(self) -> None:
+        """The freshness of a worklist is the freshness of its proposals.
+
+        A closed bug checked days ago does not make the open rows stale, and
+        a fresh check on one row does not freshen another. The bound is the
+        oldest check behind a row still waiting on a decision.
+        """
+        old = NOW - timedelta(days=6)
+        rows = [
+            row(1, status="Invalid", checked=old),
+            row(2, checked=NOW - timedelta(hours=1)),
+            row(3, evidence_complete=False, checked=old),
+        ]
+        worklist = classify(rows)
+        assert worklist.oldest_check == old
+        assert worklist.oldest_actionable_check == old
+        closed = classify([row(1, status="Fix Released", checked=old)])
+        assert closed.oldest_actionable_check is None
 
 
 class TestTodo:
@@ -755,3 +853,32 @@ class TestProjectionsAvoidPayloads:
         ) == shape(
             cluster_runs(from_columns, config=config.dedup, oldest_first=sorted(from_columns))
         )
+
+    def test_signature_rows_nulls_a_stored_non_diagnosis_identity(
+        self, store: Store, interner: Interner
+    ) -> None:
+        """The read-side half of the non-diagnosis rule in ``dedup``.
+
+        A record stamped before that rule existed carries a cause tuple for
+        a ``no_failure_recorded`` primary -- an identity for the *absence* of
+        a finding, on which twenty-two reports in the live corpus were
+        clustered as one another's duplicates. The column path must agree
+        with the payload path without waiting for a re-ingest to rewrite
+        the column.
+        """
+        diagnosed = make_run(store, interner, bug_id=1).model_copy(
+            update={"signature": Signature(root_graph=b"graph", cause_tuple=b"tuple")}
+        )
+        store.put_run(diagnosed)
+        stale = make_run(store, interner, bug_id=2).model_copy(
+            update={
+                "findings": (Finding(cause=Cause.NO_FAILURE_RECORDED, rule="evidence.truncated"),),
+                "signature": Signature(root_graph=None, cause_tuple=b"stale"),
+            }
+        )
+        store.put_run(stale)
+        store.commit()
+
+        rows = store.signature_rows()
+        assert rows["lp:1#0"].cause_tuple == b"tuple"
+        assert rows["lp:2#0"].cause_tuple is None

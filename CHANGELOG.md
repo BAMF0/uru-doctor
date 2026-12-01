@@ -12,6 +12,67 @@ public surface is the set of names re-exported from `uru_doctor/__init__.py`.
 
 ## [Unreleased]
 
+### Fixed
+
+Calibration fixes from a full audit of a live 62-item worklist (146 stored
+runs): every prediction was checked against the attached logs, Launchpad's
+recorded verdicts, and the tool's own cluster digests.
+
+- **A non-diagnosis has no duplicate identity** (`uru_doctor.dedup`).
+  `build_signature` now returns a `None` `cause_tuple` when the primary
+  finding's cause is `no_failure_recorded`, `unknown` or `upgrade_succeeded`:
+  two reports that both recorded no failure share the *absence* of a finding,
+  and "same cause and root packages at the same stage" is vacuously true of
+  that absence. In the audited corpus, twenty-two reports with nothing
+  attached had been clustered as one another's duplicates on exactly that
+  vacuum, and one of them (LP#2170586) was reported as contradicting a
+  duplicate link Launchpad had already made. `Store.signature_rows` applies
+  the same rule to cause tuples stamped before this change, so a corpus does
+  not need re-ingesting for its queue to stop grouping reports that share
+  nothing but unreadable logs; re-ingest rewrites the column properly.
+- **A duplicate marking requires complete evidence on the duplicate's side**
+  (`uru_doctor.worklist`). An identical blamed subgraph can survive in logs
+  that stop mid-run, and a marking proposed from partial evidence is an
+  assertion the logs cannot back -- the cluster lead stays visible through
+  `uru-doctor related`, it is merely no longer offered as mechanical work.
+  Eleven rows of the audited corpus (LP#2174350 and kin) were being proposed
+  as "safe to act on" on truncated logs.
+- **A cluster of non-diagnoses cannot report a duplicate conflict**
+  (`uru_doctor.worklist`). A conflict row claims "the logs put it under X";
+  when the cluster was built on the absence of a finding, the logs put it
+  nowhere, and Launchpad's link stands uncontradicted.
+- **Launchpad's master inside the tool's own cluster is agreement, not
+  conflict** (`uru_doctor.worklist`). The conflict gate already reconciled
+  masters joined through Launchpad's own duplicate chains; it now also
+  reconciles a master that is itself a member of the cluster this tool
+  computed -- LP#2173794's shape, where Launchpad files the bug under
+  LP#2173791 while the tool files LP#2173791 under the same LP#2169177
+  cluster. Only the choice of representative differs, and the tool's view of
+  the group is carried by that member's own row instead.
+- **The no-rule title no longer claims an absence** (`uru_doctor.title`). The
+  fallback title for a run no rule matched read "no failure recorded in the
+  attached logs", which is a falsehood when a log *records* a failure no rule
+  could name: LP#2170729's `main.log` ends with `Dist-upgrade failed:
+  'E:Error, pkgProblemResolver::Resolve generó cortes, ...'` and no rule
+  fires, because the resolver trace it would need was never attached. The
+  title now claims an inability -- "no cause could be named from the attached
+  logs" -- which is true in every case a rule can fail to match.
+- **A recorded duplicate link counts even when the cached flag does not**
+  (`uru_doctor.worklist`). "Already a duplicate" was decided by the
+  ``is_duplicate`` cache alone, and the passes that write ``bug_state`` in a
+  live corpus do not maintain that cache equally -- LP#2173794 and
+  LP#2172021 arrived with a master link recorded and the flag never written,
+  and LP#2173794 was then proposed for marking against a second master of the
+  very cluster Launchpad's link already pointed into. The link is the fact;
+  the flag is a cache.
+- **The freshness line reports the age of the proposals, not of the newest
+  check** (CLI). `queue` and `todo` introduced a worklist as "Launchpad state
+  as of 0h ago" while its oldest actionable row had been checked six days
+  earlier. `Worklist` carries `oldest_actionable_check` -- the oldest check
+  behind a row still waiting on a decision -- the terminal and JSON views
+  both report it, and the machine digest gained the field alongside
+  `newest_check` and `oldest_check`.
+
 ## [0.2.0] - 2026-10-05
 
 The library/frontend split. For anyone using `uru-doctor` as a command-line

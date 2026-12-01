@@ -1434,16 +1434,34 @@ class Store:
         scoring, which is quadratic, is not part of clustering, and is not
         projected into a column.
         """
-        sql = "SELECT run_key, root_graph, cause_tuple FROM runs"
+        sql = "SELECT run_key, root_graph, cause_tuple, top_cause FROM runs"
         if primary_only:
             sql += " WHERE is_primary = 1"
-        return {
-            str(r["run_key"]): Signature(
+        signatures: dict[str, Signature] = {}
+        for r in self._conn.execute(sql):
+            cause_tuple = r["cause_tuple"]
+            # The read-side half of the non-diagnosis rule in
+            # ``dedup._cause_digest``. A record stamped before that rule
+            # existed carries a cause tuple for a ``no_failure_recorded`` or
+            # ``unknown`` primary -- an identity for the *absence* of a
+            # finding, on which twenty-two reports in the live corpus were
+            # being clustered as duplicates. Nulling it here keeps the column
+            # path equivalent to the payload path without waiting for a
+            # re-ingest to rewrite the column properly.
+            if cause_tuple is not None and r["top_cause"] is not None:
+                try:
+                    stored = Cause(str(r["top_cause"]))
+                except ValueError:
+                    # A cause string this build does not know: not ours to
+                    # judge, so the stored digest stands.
+                    stored = None
+                if stored is not None and (stored.needs_human or stored is Cause.UPGRADE_SUCCEEDED):
+                    cause_tuple = None
+            signatures[str(r["run_key"])] = Signature(
                 root_graph=r["root_graph"],
-                cause_tuple=r["cause_tuple"],
+                cause_tuple=cause_tuple,
             )
-            for r in self._conn.execute(sql)
-        }
+        return signatures
 
     def triage_rows(self, *, primary_only: bool = True) -> list[TriageRow]:
         """Every run, projected to what a worklist needs, joined to LP state.

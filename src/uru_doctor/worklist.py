@@ -129,8 +129,8 @@ BUCKET_HELP: Mapping[Bucket, str] = {
         "Nothing is wrong; nobody has written it down."
     ),
     Bucket.NEEDS_READ: (
-        "No rule matched, or the evidence was too thin to name a cause. "
-        "Read the log, or ask the reporter for one."
+        "No rule matched, or the evidence was too thin to name or assert a "
+        "cause. Read the log, or ask the reporter for one."
     ),
     Bucket.STATUS_UNKNOWN: (
         "No Launchpad status recorded, so these cannot be classified at all. "
@@ -180,6 +180,16 @@ class Worklist:
     These are what ``refresh --deep`` would resolve, and the reason it exists:
     a search can reveal *that* a bug is a duplicate for one request per fifty
     bugs, but only the bug resource names the master.
+    """
+
+    oldest_actionable_check: datetime | None = None
+    """The oldest check behind a row still waiting on a decision.
+
+    ``oldest_check`` spans the whole corpus, closed bugs included, so the
+    freshness line can read as days old on a worklist whose every open row
+    was checked this morning -- or the reverse, a worklist introduced as an
+    hour old whose proposals rest on week-old reads. What must not be stale
+    is the *proposals*, and this is their bound.
     """
 
     @property
@@ -264,11 +274,17 @@ def classify(
        because "Launchpad says this duplicates A, the logs say B" does not stop
        mattering once somebody has closed it. The disagreement is about
        *which cluster*, not the choice of master within one: when both
-       masters sit in the same Launchpad duplicate chain, the grouping
-       agrees and Launchpad has already acted, so the row is done.
+       masters sit in the same Launchpad duplicate chain, or when
+       Launchpad's master is itself a member of the cluster the logs name,
+       the grouping agrees and the row is done. A row the tool could not
+       diagnose cannot disagree at all -- a cluster built on the absence of
+       a finding names no fault to file the bug under.
     3. Resolved and already-duplicate bugs drop out next, so no later rule can
        propose work on a bug nobody needs to touch.
-    4. Only then the actionable tiers, strongest first.
+    4. Only then the actionable tiers, strongest first -- and the strongest
+       is offered as mechanical work only when it rests on complete
+       evidence: a root-graph match whose own logs stop mid-run is a lead,
+       not a marking.
 
     A missing cluster is never read as disagreement. The corpus routinely
     fails to find a partner for a run -- that is the absence of evidence, not
@@ -280,6 +296,10 @@ def classify(
     labels = {row.run_key: row.label for row in projected}
     diagnosed = {row.run_key: row.diagnosed for row in projected}
     bug_ids = {row.run_key: row.bug_id for row in projected}
+    # The inverse of ``bug_ids``, for reconciling a master Launchpad names
+    # against the cluster this tool computed: gate 2 needs to ask "is the
+    # bug Launchpad filed this under itself a member of the same cluster?".
+    run_of_bug = {row.bug_id: row.run_key for row in projected if row.bug_id is not None}
     dup_links: dict[int, int] = {}
     for row in projected:
         if row.bug_id is None or row.state is None or row.state.duplicate_of is None:
@@ -289,6 +309,7 @@ def classify(
     items: list[Item] = []
     done_by_status: Counter[str] = Counter()
     checks: list[datetime] = []
+    stamps: dict[str, datetime] = {}
     unchecked = 0
     deep_unknown: list[int] = []
 
@@ -297,6 +318,7 @@ def classify(
         when = _parse(state.checked_at) if state else None
         if when is not None:
             checks.append(when)
+            stamps[row.run_key] = when
         if state is None or not state.status:
             unchecked += 1
 
@@ -324,14 +346,27 @@ def classify(
         # 2 -- the two verdicts disagree about the master. "Disagree" is
         # about the cluster, not the choice of master within it: when the
         # master the logs name is itself filed under Launchpad's master (at
-        # any depth), both verdicts put the bug in the same Launchpad
-        # cluster and there is nothing to reconcile.
+        # any depth), or is a member of the same cluster this row's logs
+        # name, both verdicts put the bug in the same group and there is
+        # nothing to reconcile. And a cluster built on the *absence* of a
+        # finding asserts no fault at all, so it cannot disagree with
+        # Launchpad about which fault a bug belongs to: LP#2170586, one of
+        # twenty-two reports clustered on ``no_failure_recorded``, read as
+        # contradicting a duplicate link Launchpad had already made.
         tool_master = bug_ids.get(master_key)
+        lp_master_key = run_of_bug.get(lp_master) if lp_master is not None else None
+        same_cluster = (
+            bool(master_key)
+            and lp_master_key is not None
+            and (masters.get(lp_master_key, ("", Tier.NONE))[0] == master_key)
+        )
         if (
             lp_master is not None
             and master_key
             and not is_master
+            and row.diagnosed
             and f"LP#{lp_master}" != master_label
+            and not same_cluster
             and (
                 tool_master is None
                 or _duplicate_root(lp_master, dup_links)
@@ -352,18 +387,32 @@ def classify(
             )
             continue
 
-        # 3 -- nothing left to do.
-        if row.closed or state.is_duplicate:
-            reason = "already a duplicate" if state.is_duplicate else row.status
+        # 3 -- nothing left to do. A recorded master link counts even when the
+        # tri-state flag was never written: the link is Launchpad's fact,
+        # ``is_duplicate`` is this tool's cache of it, and the passes that
+        # write ``bug_state`` in a live corpus do not maintain the cache
+        # equally (LP#2173794 and LP#2172021 arrived with a link and a NULL
+        # flag). Trusting the cache alone left a bug Launchpad had already
+        # filed as a duplicate proposed for marking against a second master.
+        already_duplicate = bool(state.is_duplicate) or lp_master is not None
+        if row.closed or already_duplicate:
+            reason = "already a duplicate" if already_duplicate else row.status
             done_by_status[reason] += 1
             items.append(Item(row=row, bucket=Bucket.DONE, action=""))
             continue
 
-        # 4a -- a mechanical duplicate marking.
+        # 4a -- a mechanical duplicate marking. Safe to act on only when the
+        # duplicate's own logs are complete: an identical blamed subgraph can
+        # survive in logs that stop mid-run, and a marking proposed from
+        # partial evidence is an assertion the logs cannot back. The lead is
+        # not lost -- `related` reports it -- it is merely not offered as
+        # mechanical. Eleven rows of this corpus (LP#2174350 and kin) were
+        # proposed here on truncated logs.
         if (
             tier == Tier.ROOT_GRAPH
             and not is_master
             and row.diagnosed
+            and row.evidence_complete
             and diagnosed.get(master_key, False)
         ):
             items.append(
@@ -431,6 +480,14 @@ def classify(
         items.append(Item(row=row, bucket=Bucket.DONE, action=""))
 
     counts = Counter(item.bucket for item in items)
+    oldest_actionable = min(
+        (
+            stamps[item.row.run_key]
+            for item in items
+            if item.bucket.actionable and item.row.run_key in stamps
+        ),
+        default=None,
+    )
     return Worklist(
         items=tuple(items),
         counts={bucket: counts.get(bucket, 0) for bucket in Bucket},
@@ -439,6 +496,7 @@ def classify(
         oldest_check=min(checks, default=None),
         unchecked=unchecked,
         deep_unknown=tuple(sorted(deep_unknown)),
+        oldest_actionable_check=oldest_actionable,
     )
 
 

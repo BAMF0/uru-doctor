@@ -2657,6 +2657,11 @@ def _queue_json(
             "oldest_check": (
                 worklist.oldest_check.isoformat() if worklist.oldest_check else None
             ),
+            "oldest_actionable_check": (
+                worklist.oldest_actionable_check.isoformat()
+                if worklist.oldest_actionable_check
+                else None
+            ),
             "never_checked": worklist.unchecked,
             "stale": stale,
         },
@@ -2699,6 +2704,17 @@ def _freshness(worklist: Worklist, stale: bool) -> str:
             if oldest
             else "; refresh"
         )
+    elif worklist.oldest_actionable_check is not None:
+        # The newest check can be minutes old while the row a proposal rests
+        # on was last verified days ago; "as of" the newest check alone would
+        # put a fresh face on stale proposals, which is the one failure the
+        # freshness line exists to prevent.
+        span = datetime.now(UTC) - worklist.oldest_actionable_check
+        span_hours = int(span.total_seconds() // 3600)
+        if span_hours >= 24:
+            note = f"; oldest actionable row {span_hours // 24}d old"
+        elif span_hours >= 1:
+            note = f"; oldest actionable row {span_hours}h old"
     return f"[{style}]Launchpad state as of {when}{note}[/]"
 
 
@@ -2791,6 +2807,11 @@ def _todo_json(
             ),
             "oldest_check": (
                 worklist.oldest_check.isoformat() if worklist.oldest_check else None
+            ),
+            "oldest_actionable_check": (
+                worklist.oldest_actionable_check.isoformat()
+                if worklist.oldest_actionable_check
+                else None
             ),
             "never_checked": worklist.unchecked,
             "stale": stale,

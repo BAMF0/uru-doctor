@@ -269,9 +269,23 @@ def _cause_digest(run: UpgradeRun, findings: Sequence[Finding], interner: Intern
     Only the primary finding contributes. Including every finding would make
     the key depend on how many incidental conflicts the reporter's particular
     machine happened to have, which is the accident this is meant to see past.
+
+    A primary that is not a diagnosis contributes nothing at all: ``None``,
+    never a digest of an absence. See the guard below.
     """
     primary = _primary(findings)
     if primary is None:
+        return None
+
+    if primary.cause.needs_human or primary.cause is Cause.UPGRADE_SUCCEEDED:
+        # A non-diagnosis is not a fault identity. Two reports that both
+        # recorded no failure share the *absence* of a finding, and "same
+        # cause and root packages at the same stage" is vacuously true of
+        # that absence -- which is how twenty-two reports with nothing
+        # attached came to be declared one another's duplicates at this
+        # tier, and one of them (LP#2170586) was then reported as
+        # contradicting a duplicate link Launchpad had already made. Two
+        # successful upgrades are the same shape: not one bug.
         return None
 
     names = sorted(interner.package_label(p) for p in primary.root_pkgs)

@@ -270,6 +270,62 @@ class TestPhaseBanding:
         assert a.cause_tuple == b.cause_tuple
 
 
+class TestNonDiagnosesHaveNoIdentity:
+    """Absence of evidence is not evidence of similarity.
+
+    Twenty-two reports in the live corpus -- every stored ``no_failure_recorded``
+    run -- were clustered as one another's duplicates at the cause-tuple tier,
+    because "no cause, no roots, same phase" digests equal for every one of
+    them. One of them, LP#2170586, was then reported as contradicting a
+    duplicate link Launchpad had already made. A non-diagnosis is not a fault
+    identity, and two successes are not one bug either.
+    """
+
+    @staticmethod
+    def _non_diagnosis(cause: Cause) -> Finding:
+        return Finding(
+            cause=cause,
+            rule="evidence.truncated",
+            phase=Phase.UNKNOWN,
+            severity=Severity.INFO,
+        )
+
+    @pytest.mark.parametrize(
+        "cause", [Cause.NO_FAILURE_RECORDED, Cause.UNKNOWN, Cause.UPGRADE_SUCCEEDED]
+    )
+    def test_no_cause_tuple_for_a_non_diagnosis(self, cause: Cause, interner: Interner) -> None:
+        run = UpgradeRun()
+        signature = build_signature(run, [self._non_diagnosis(cause)], interner)
+        assert signature.cause_tuple is None
+        assert signature.root_graph is None
+
+    def test_two_reports_with_no_failure_recorded_are_not_duplicates(
+        self, interner: Interner
+    ) -> None:
+        left = UpgradeRun()
+        right = UpgradeRun()
+        finding = self._non_diagnosis(Cause.NO_FAILURE_RECORDED)
+        verdict = score_pair(
+            left,
+            right,
+            [finding],
+            [finding],
+            interner,
+            DedupConfig(),
+        )
+        assert not verdict.duplicate
+        assert verdict.tier is not Tier.CAUSE_TUPLE
+
+    def test_non_diagnoses_never_cluster(self) -> None:
+        """Both structural digests ``None``: no bucket, no cluster."""
+        signatures = {
+            "lp:2168396#0": Signature(root_graph=None, cause_tuple=None),
+            "lp:2168979#0": Signature(root_graph=None, cause_tuple=None),
+            "lp:2170586#0": Signature(root_graph=None, cause_tuple=None),
+        }
+        assert cluster_runs(signatures, config=DedupConfig()) == []
+
+
 class TestJaccard:
     def test_unweighted_ratio(self) -> None:
         assert jaccard([1, 2, 3], [2, 3, 4]) == pytest.approx(2 / 4)
@@ -476,7 +532,13 @@ class TestTitles:
         run = UpgradeRun(from_series="noble", to_series="resolute")
         proposed = propose_title(run, DiagnosisResult(), interner)
         assert not proposed.confident
-        assert "no failure recorded" in proposed.title
+        # Not "no failure recorded": a log can record a failure no rule could
+        # name -- LP#2170729's main.log ends "Dist-upgrade failed: 'E:Error,
+        # pkgProblemResolver::Resolve generó cortes ...'" and no rule fires,
+        # because the resolver trace it would need was never attached. The
+        # title must claim an inability, not an absence.
+        assert "no cause could be named" in proposed.title
+        assert "no failure" not in proposed.title
 
 
 class TestClusterTitle:

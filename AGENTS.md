@@ -99,6 +99,14 @@ Changes must preserve these. Most are enforced by tests; all are deliberate.
   `TriageRow.candidate_invalid`, never the `third_party` column — the column
   put three genuine Ubuntu faults (`holdback_blocks_new_dep`, `update_failed`,
   `post_install_script_error`) in `candidate-invalid`.
+- **A duplicate proposal asserts a fault, both ways.** A marking is proposed
+  only when the duplicate's own logs are complete — a root-graph match can
+  survive in logs that stop mid-run, which makes it a lead for `related`, not
+  a marking safe to act on. And a cluster of non-diagnoses
+  (`no_failure_recorded`, `unknown`, `upgrade_succeeded`) is not a fault
+  group at all: no marking, and no conflict with Launchpad, may rest on one.
+  A conflict is about *which cluster* — Launchpad's master being a member of
+  the tool's own cluster is agreement about the group, not a disagreement.
 - **The checked-in `uru-doctor.toml` documents every option** something
   actually reads, and lists defined-but-unwired options as such rather than
   presenting them as settings. A test enforces both directions.
