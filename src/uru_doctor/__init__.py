@@ -43,26 +43,35 @@ from uru_doctor.ingest import (
 )
 from uru_doctor.intern import Interner
 from uru_doctor.memory import MemoryBackend
-from uru_doctor.store import Store
+from uru_doctor.store import BugState, Store, TriageRow
 from uru_doctor.title import ProposedTitle, propose_title
+from uru_doctor.worklist import BUCKET_HELP, Bucket, Item, Worklist, classify, importance_rank
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
+    "BUCKET_HELP",
+    "Bucket",
+    "BugState",
     "Cluster",
     "Config",
     "DiagnosisResult",
     "IngestResult",
     "Interner",
+    "Item",
     "LogSet",
     "MemoryBackend",
     "ProposedTitle",
     "Store",
     "Tier",
+    "TriageRow",
+    "Worklist",
     "__version__",
     "build_signature",
+    "classify",
     "cluster_runs",
     "diagnose",
+    "importance_rank",
     "ingest_attachments",
     "ingest_directory",
     "load_config",

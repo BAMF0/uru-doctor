@@ -12,6 +12,25 @@ public surface is the set of names re-exported from `uru_doctor/__init__.py`.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-07
+
+The queue becomes importable. For anyone using `uru-doctor` as a command-line
+tool nothing changes; for anyone importing the library, the worklist/queue
+layer is now part of the supported surface rather than a submodule the
+library does not promise to keep.
+
+### Added
+
+- **The worklist/queue layer is part of the supported public surface**
+  (`uru_doctor/__init__.py`). `classify`, `Worklist`, `Item`, `Bucket`,
+  `BUCKET_HELP` and `importance_rank` from `uru_doctor.worklist`, and
+  `TriageRow` and `BugState` from `uru_doctor.store`, are re-exported from
+  the top-level package: an external consumer can now build the triage
+  queue -- `cluster_runs` over `Store.signature_rows()`, then
+  `classify(store.triage_rows(primary_only=True), clusters)` -- without
+  importing an internal module. The frontend itself is unchanged; its
+  dependency pin moves with the minor series, to `uru-doctor>=0.3,<0.4`.
+
 ### Fixed
 
 Calibration fixes from a full audit of a live 62-item worklist (146 stored
@@ -124,5 +143,6 @@ are the whole story.
 Pre-split development: one distribution containing the analysis code, the
 commands and the Launchpad client.
 
-[Unreleased]: https://github.com/BAMF0/uru-doctor/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/BAMF0/uru-doctor/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/BAMF0/uru-doctor/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/BAMF0/uru-doctor/releases/tag/v0.2.0

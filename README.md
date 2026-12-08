@@ -60,7 +60,7 @@ are pre-1.0, a minor bump may change the public surface, so pin the library to
 a minor series:
 
 ```sh
-uv add 'uru-doctor>=0.2,<0.3'
+uv add 'uru-doctor>=0.3,<0.4'
 ```
 
 The library's public surface is exactly the names re-exported from
